@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "database": {
+    "host": "127.0.0.1",
+    "port": 3306,
+    "user": "root",
+    "password": "",
+    "database": "workbench",
+    "charset": "utf8mb4",
+    "connectTimeout": 10000
+  },
+  "polling": {
+    "intervalMs": 30000,
+    "queryTimeoutMs": 10000
+  },
+  "appearance": {
+    "position": "right",
+    "width": 72,
+    "itemSize": 48,
+    "gap": 14,
+    "padding": 12,
+    "blur": 20,
+    "opacity": 0.55,
+    "tint": "rgba(255, 255, 255, 0.12)",
+    "borderColor": "rgba(255, 255, 255, 0.30)",
+    "badgeColor": "#ff3b30",
+    "panelWidth": 440,
+    "panelMaxHeight": 560
+  },
+  "items": [
+    {
+      "id": "pending_orders",
+      "label": "待处理订单",
+      "icon": "package",
+      "color": "#7aa2ff",
+      "countSql": "SELECT COUNT(*) AS total FROM orders WHERE status = 'pending'",
+      "sql": "SELECT id, title, CONCAT('https://example.com/orders/', id) AS url FROM orders WHERE status = 'pending' ORDER BY id DESC LIMIT 100",
+      "urlTemplate": "https://example.com/orders/{id}",
+      "urlField": "",
+      "titleField": "title",
+      "detailFields": [
+        "id",
+        "title",
+        "created_at"
+      ]
+    },
+    {
+      "id": "unread_messages",
+      "label": "未读消息",
+      "icon": "message-square",
+      "color": "#7ee0c0",
+      "countSql": "SELECT COUNT(*) AS total FROM messages WHERE read_flag = 0",
+      "sql": "SELECT id, content AS title, CONCAT('https://example.com/messages/', id) AS url FROM messages WHERE read_flag = 0 ORDER BY id DESC LIMIT 100",
+      "urlTemplate": "",
+      "urlField": "url",
+      "titleField": "title",
+      "detailFields": [
+        "id",
+        "title"
+      ]
+    },
+    {
+      "id": "failed_jobs",
+      "label": "失败任务",
+      "icon": "alert-triangle",
+      "color": "#ffb86b",
+      "countSql": "SELECT COUNT(*) AS total FROM jobs WHERE status = 'failed'",
+      "sql": "SELECT id, name AS title, url FROM jobs WHERE status = 'failed' ORDER BY id DESC LIMIT 100",
+      "urlTemplate": "",
+      "urlField": "url",
+      "titleField": "title",
+      "detailFields": [
+        "id",
+        "title",
+        "error_message"
+      ]
+    }
+  ]
+}

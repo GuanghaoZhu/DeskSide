@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>配置中心</title>
+  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./config.css" />
+</head>
+<body>
+  <div id="configWindow" class="glass cfg-shell">
+    <div class="cfg-titlebar" id="cfgDrag">
+      <div class="cfg-brand"><span class="brand-dot"></span><strong>配置中心</strong></div>
+      <div class="cfg-title-right">
+        <span class="cfg-hint">修改后点击「保存并生效」，无需手动编辑配置文件</span>
+        <button class="icon-btn" id="cfgClose" type="button" title="关闭"></button>
+      </div>
+    </div>
+
+    <div class="cfg-tabs" id="cfgTabs">
+      <button type="button" data-tab="database" class="active">数据库连接</button>
+      <button type="button" data-tab="polling">轮询</button>
+      <button type="button" data-tab="appearance">外观</button>
+      <button type="button" data-tab="items">图标与查询</button>
+    </div>
+
+    <div class="cfg-body" id="cfgBody">
+      <section data-panel="database" class="cfg-section active">
+        <div class="cfg-card">
+          <h3>连接参数</h3>
+          <div class="cfg-grid">
+            <label class="field"><span>主机地址</span><input id="dbHost" type="text" placeholder="127.0.0.1" /></label>
+            <label class="field narrow"><span>端口</span><input id="dbPort" type="number" min="1" max="65535" placeholder="3306" /></label>
+            <label class="field"><span>用户名</span><input id="dbUser" type="text" placeholder="root" /></label>
+            <label class="field"><span>密码</span><span class="pwd-wrap"><input id="dbPassword" type="password" placeholder="留空表示无密码" /><button type="button" id="showPwd" class="pwd-toggle">显示</button></span></label>
+            <label class="field"><span>数据库名</span><input id="dbDatabase" type="text" placeholder="workbench" /></label>
+            <label class="field"><span>字符集</span><input id="dbCharset" type="text" placeholder="utf8mb4" /></label>
+            <label class="field narrow"><span>连接超时（毫秒）</span><input id="dbTimeout" type="number" min="1000" step="500" /></label>
+          </div>
+          <p class="cfg-note">密码仅保存在本机配置中，不会上传到任何服务。</p>
+        </div>
+      </section>
+
+      <section data-panel="polling" class="cfg-section">
+        <div class="cfg-card">
+          <h3>查询节奏</h3>
+          <div class="cfg-grid">
+            <label class="field"><span>轮询间隔（毫秒）</span><input id="pollInterval" type="number" min="3000" step="1000" /></label>
+            <label class="field"><span>单条查询超时（毫秒）</span><input id="pollTimeout" type="number" min="1000" step="500" /></label>
+          </div>
+          <p class="cfg-note">间隔最小 3000 毫秒。数值越小角标越及时，数据库负载也越高。</p>
+        </div>
+      </section>
+
+      <section data-panel="appearance" class="cfg-section">
+        <div class="cfg-card">
+          <h3>布局</h3>
+          <div class="cfg-grid">
+            <label class="field"><span>停靠位置</span><select id="appPosition"><option value="right">屏幕右侧</option><option value="left">屏幕左侧</option></select></label>
+            <label class="field"><span>侧边栏宽度</span><input id="appWidth" type="number" min="48" max="160" /></label>
+            <label class="field"><span>图标尺寸</span><input id="appItemSize" type="number" min="32" max="80" /></label>
+            <label class="field"><span>图标间距</span><input id="appGap" type="number" min="4" max="40" /></label>
+            <label class="field"><span>内边距</span><input id="appPadding" type="number" min="4" max="40" /></label>
+            <label class="field"><span>列表面板宽度</span><input id="appPanelWidth" type="number" min="280" max="720" /></label>
+            <label class="field"><span>列表面板最大高度</span><input id="appPanelHeight" type="number" min="240" max="1200" /></label>
+          </div>
+        </div>
+        <div class="cfg-card">
+          <h3>玻璃质感</h3>
+          <div class="cfg-grid">
+            <label class="field"><span>背景模糊（像素）</span><input id="appBlur" type="number" min="0" max="48" /></label>
+            <label class="field"><span>整体不透明度（0–1）</span><input id="appOpacity" type="number" min="0" max="1" step="0.05" /></label>
+            <label class="field"><span>底色（含 rgba 透明度）</span><input id="appTint" type="text" placeholder="rgba(255, 255, 255, 0.12)" /></label>
+            <label class="field"><span>描边颜色</span><input id="appBorder" type="text" placeholder="rgba(255, 255, 255, 0.30)" /></label>
+            <label class="field"><span>角标颜色</span><span class="color-wrap"><input id="appBadge" type="color" /><input id="appBadgeText" type="text" /></span></label>
+          </div>
+        </div>
+      </section>
+
+      <section data-panel="items" class="cfg-section">
+        <div class="cfg-card">
+          <div class="items-head">
+            <div><h3>图标与查询</h3><p class="cfg-note">每个图标对应一条计数 SQL 与一条列表 SQL。</p></div>
+            <button type="button" id="addItem" class="btn ghost small">+ 添加图标</button>
+          </div>
+          <div id="itemsContainer" class="items-container"></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="cfg-footer">
+      <div id="cfgStatus" class="cfg-status"></div>
+      <div class="cfg-actions">
+        <button type="button" id="cfgReset" class="btn ghost">放弃修改</button>
+        <button type="button" id="cfgTest" class="btn ghost">测试连接</button>
+        <button type="button" id="cfgSave" class="btn primary">保存并生效</button>
+      </div>
+    </div>
+  </div>
+  <script src="./icons.js"></script>
+  <script src="./config.js"></script>
+</body>
+</html>

@@ -1,0 +1,250 @@
+// gate_check.js — G2 静态门禁：配置结构、只读 SQL、图标名、运行时 G1/G3 日志。
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const ROOT = path.join(__dirname, "..");
+const CONFIG = path.join(ROOT, "config", "sidebar.config.json");
+const ICONS = path.join(ROOT, "src", "renderer", "icons.js");
+const MAIN = path.join(ROOT, "src", "main.js");
+const PRELOAD = path.join(ROOT, "src", "preload.js");
+const SIDEBAR_JS = path.join(ROOT, "src", "renderer", "renderer.js");
+const LOG = path.join(ROOT, ".gate.log");
+
+const failures = [];
+const warnings = [];
+const passes = [];
+const ok = (m) => passes.push(m);
+const fail = (m) => failures.push(m);
+const warn = (m) => warnings.push(m);
+
+function loadIcons() {
+  try {
+    const ctx = {};
+    vm.runInNewContext(fs.readFileSync(ICONS, "utf8") + "\nthis.names = Object.keys(LUCIDE_ICONS);", ctx);
+    return new Set(ctx.names);
+  } catch (e) {
+    fail(`无法解析内置图标表：${e.message}`);
+    return new Set();
+  }
+}
+
+// 去掉字符串与注释后取每条语句首关键字，避免 update_time 这类列名误报
+function firstKeywords(sql) {
+  const cleaned = String(sql)
+    .replace(/'(?:''|[^'])*'/g, "''")
+    .replace(/"(?:[^"])*"/g, '""')
+    .replace(/`[^`]*`/g, "``")
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/--[^\n]*/g, " ");
+  return cleaned.split(";").map((s) => {
+    const t = s.trim().replace(/^\(+/, "").trim();
+    return (t.match(/^[A-Za-z]+/) || [""])[0].toUpperCase();
+  }).filter(Boolean);
+}
+const READ_ONLY = new Set(["SELECT", "SHOW", "EXPLAIN", "DESC", "DESCRIBE", "WITH"]);
+
+function checkSql(sql, where) {
+  const keywords = firstKeywords(sql);
+  if (!keywords.length) { fail(`${where} 不是有效 SQL`); return; }
+  const bad = keywords.filter((k) => !READ_ONLY.has(k));
+  if (bad.length) fail(`${where} 含非只读语句：${bad.join(", ")}（本工具只允许 SELECT 等只读查询）`);
+  else ok(`${where} 只读查询校验通过（${keywords.join(" / ")}）`);
+}
+
+function main() {
+  if (!fs.existsSync(CONFIG)) { fail(`缺少配置文件 ${CONFIG}`); return; }
+  let cfg;
+  try { cfg = JSON.parse(fs.readFileSync(CONFIG, "utf8")); }
+  catch (e) { fail(`配置文件 JSON 解析失败：${e.message}`); return; }
+  ok("配置文件 JSON 结构有效");
+
+  const d = cfg.database || {};
+  ["host", "user", "database"].forEach((k) => {
+    if (!d[k]) fail(`database.${k} 未填写`);
+  });
+  if (d.port && (!Number.isInteger(Number(d.port)) || Number(d.port) < 1 || Number(d.port) > 65535)) {
+    fail("database.port 不是有效端口");
+  }
+  if (d.host && d.user && d.database) ok("MySQL 连接参数齐全");
+
+  const p = cfg.polling || {};
+  if (p.intervalMs != null && Number(p.intervalMs) < 3000) warn("polling.intervalMs 小于 3000ms，会被主进程抬到 3000ms");
+  if (p.queryTimeoutMs != null && Number(p.queryTimeoutMs) < 1000) warn("polling.queryTimeoutMs 过低，可能导致慢查询频繁超时");
+
+  const a = cfg.appearance || {};
+  if (a.position && !["left", "right"].includes(a.position)) fail("appearance.position 只能是 left 或 right");
+  if (a.width && (Number(a.width) < 48 || Number(a.width) > 160)) warn("appearance.width 超出常见范围 48–160");
+  if (a.blur != null && Number(a.blur) < 0) fail("appearance.blur 不能为负");
+
+  const items = cfg.items;
+  if (!Array.isArray(items) || !items.length) { fail("items 为空，侧边栏不会显示任何图标"); return; }
+  ok(`items 共 ${items.length} 项`);
+
+  const iconNames = loadIcons();
+  const ids = new Set();
+  items.forEach((it, i) => {
+    const where = `items[${i}](${it && it.id ? it.id : "无 id"})`;
+    if (!it || !it.id) { fail(`${where} 缺少 id`); return; }
+    if (ids.has(String(it.id))) fail(`${where} id 重复`);
+    ids.add(String(it.id));
+    if (!it.sql) fail(`${where} 缺少 sql`);
+    else checkSql(it.sql, `${where}.sql`);
+    if (it.countSql) checkSql(it.countSql, `${where}.countSql`);
+    if (!it.label) warn(`${where} 未设置 label，悬停提示会显示 id`);
+    if (it.icon && !iconNames.has(String(it.icon))) fail(`${where}.icon "${it.icon}" 不在内置图标表中`);
+    if (it.urlTemplate && !/\{[^{}]+\}/.test(it.urlTemplate)) warn(`${where}.urlTemplate 没有 {字段} 占位符，每行会打开同一个链接`);
+    if (!it.urlTemplate && !it.urlField) warn(`${where} 未配置 urlTemplate/urlField，列表项将不可跳转`);
+  });
+
+  // 拖动链路静态检查：必须用主进程全局光标轮询，不能依赖 focusable:false 下的 mousemove
+  try {
+    const mainSrc = fs.readFileSync(MAIN, "utf8");
+    const preloadSrc = fs.readFileSync(PRELOAD, "utf8");
+    const sidebarSrc = fs.readFileSync(SIDEBAR_JS, "utf8");
+    const hasPoll = /getCursorScreenPoint/.test(mainSrc) && /setInterval\(\(\)\s*=>/.test(mainSrc);
+    const hasStart = /ipcMain\.on\("window:dragStart"/.test(mainSrc);
+    const hasEnd = /ipcMain\.on\("window:dragEnd"/.test(mainSrc);
+    const hasBridge = /dragStart:\s*\(\)\s*=>/.test(preloadSrc) && /dragEnd:\s*\(\)\s*=>/.test(preloadSrc);
+    const rendererSignals = /api\.dragStart\(\)/.test(sidebarSrc) && /api\.dragEnd\(\)/.test(sidebarSrc);
+    const noMouseMoveDelta = !/api\.moveBy\(e\.screenX/.test(sidebarSrc);
+    if (hasPoll && hasStart && hasEnd && hasBridge && rendererSignals && noMouseMoveDelta) {
+      ok("拖动链路：主进程全局光标轮询 + 开始/结束信号完整");
+    } else {
+      const missing = [];
+      if (!hasPoll) missing.push("主进程光标轮询");
+      if (!hasStart) missing.push("dragStart IPC");
+      if (!hasEnd) missing.push("dragEnd IPC");
+      if (!hasBridge) missing.push("preload 桥接");
+      if (!rendererSignals) missing.push("渲染层信号");
+      if (!noMouseMoveDelta) missing.push("仍在用渲染层 mousemove 位移（focusable:false 会失效）");
+      fail(`拖动链路不完整：${missing.join("、")}`);
+    }
+  } catch (e) {
+    fail(`拖动链路静态检查失败：${e.message}`);
+  }
+
+  // 多屏定位检查：面板与布局必须跟随侧边栏所在屏，不能固定用主屏
+  try {
+    const mainSrc = fs.readFileSync(MAIN, "utf8");
+    const sidebarFn = mainSrc.slice(
+      mainSrc.indexOf("function showPanel("),
+      mainSrc.indexOf("function hidePanel(")
+    );
+    const layoutFn = mainSrc.slice(
+      mainSrc.indexOf("function applyLayout("),
+      mainSrc.indexOf("// ---------- 侧边栏拖动")
+    );
+    const hasAnchorHelper = /function anchorDisplay\(\)/.test(mainSrc) && /getDisplayNearestPoint/.test(mainSrc);
+    const panelFollows = /const d = anchorDisplay\(\);/.test(sidebarFn) && !/getPrimaryDisplay/.test(sidebarFn);
+    const layoutFollows = /const d = anchorDisplay\(\);/.test(layoutFn) && !/getPrimaryDisplay/.test(layoutFn);
+    if (hasAnchorHelper && panelFollows && layoutFollows) {
+      ok("多屏定位：面板与布局跟随侧边栏所在显示器");
+    } else {
+      const missing = [];
+      if (!hasAnchorHelper) missing.push("缺少 anchorDisplay 辅助函数");
+      if (!panelFollows) missing.push("showPanel 未用所在屏");
+      if (!layoutFollows) missing.push("applyLayout 未用所在屏");
+      fail(`多屏定位不完整：${missing.join("、")}`);
+    }
+  } catch (e) {
+    fail(`多屏定位静态检查失败：${e.message}`);
+  }
+
+  // 面板可交互性检查：面板必须可聚焦，否则 focusable:false 窗口 hide/show 后鼠标点击不再投递，按钮失效
+  try {
+    const mainSrc = fs.readFileSync(MAIN, "utf8");
+    const createPanelFn = mainSrc.slice(
+      mainSrc.indexOf("function createPanel("),
+      mainSrc.indexOf("function showPanel(")
+    );
+    if (/focusable:\s*true/.test(createPanelFn)) {
+      ok("列表面板 focusable:true，反复打开关闭后按钮可点击");
+    } else {
+      fail("列表面板 focusable:false 或非显式设置：hide/show 后点击可能失效");
+    }
+  } catch (e) {
+    fail(`面板可交互性静态检查失败：${e.message}`);
+  }
+
+  // 侧边栏可交互性检查：侧边栏必须可聚焦（focusable:true）。focusable:false 的
+  // 窗口无法接收真实鼠标点击，配置窗口关闭后焦点切换会让所有按钮/拖动失灵。
+  // 同时必须用 showInactive() 显示，保证可聚焦但不主动抢焦点。
+  try {
+    const mainSrc = fs.readFileSync(MAIN, "utf8");
+    const createSidebarFn = mainSrc.slice(
+      mainSrc.indexOf("function createSidebar("),
+      mainSrc.indexOf("function createPanel(")
+    );
+    const focusable = /focusable:\s*true/.test(createSidebarFn);
+    const inactive = /win\.showInactive\(\)/.test(createSidebarFn);
+    if (focusable && inactive) {
+      ok("侧边栏 focusable:true + showInactive，可点击且不抢焦点");
+    } else {
+      const missing = [];
+      if (!focusable) missing.push("focusable 非 true（点击会被吞）");
+      if (!inactive) missing.push("未用 showInactive（会抢焦点）");
+      fail(`侧边栏可交互性检查失败：${missing.join("；")}`);
+    }
+  } catch (e) {
+    fail(`侧边栏可交互性静态检查失败：${e.message}`);
+  }
+
+  // 配置窗口焦点链检查：关闭必须 destroy（不能 hide），否则隐藏的 focusable
+  // 窗口保留在前台焦点链中，关闭后所有侧边栏/面板点击被吞（"按钮失灵"）。
+  try {
+    const mainSrc = fs.readFileSync(MAIN, "utf8");
+    const showFn = mainSrc.slice(
+      mainSrc.indexOf("function showConfigWindow("),
+      mainSrc.indexOf("function releaseConfigFocus(")
+    );
+    const closeFn = mainSrc.slice(
+      mainSrc.indexOf("function releaseConfigFocus("),
+      mainSrc.indexOf("// ---------- 持久化")
+    );
+    const destroyOnClose = /configWin\.close\(\)/.test(closeFn);
+    const recreateOnOpen = /configWin\.isDestroyed\(\)[\s\S]*?createConfigWindow\(\)/.test(showFn);
+    const noHideOnClose = !/configWin\.hide\(\)/.test(closeFn);
+    if (destroyOnClose && recreateOnOpen && noHideOnClose) {
+      ok("配置窗口关闭即销毁、打开即重建，隐藏窗口不残留前台焦点");
+    } else {
+      const missing = [];
+      if (!destroyOnClose) missing.push("关闭未 destroy");
+      if (!recreateOnOpen) missing.push("打开未重建");
+      if (!noHideOnClose) missing.push("关闭仍用 hide（焦点残留）");
+      fail(`配置窗口焦点链检查失败：${missing.join("；")}`);
+    }
+  } catch (e) {
+    fail(`配置窗口焦点链静态检查失败：${e.message}`);
+  }
+
+  // 运行时门禁：只有应用跑过一次、.gate.log 存在才检查
+  if (fs.existsSync(LOG)) {
+    const log = fs.readFileSync(LOG, "utf8");
+    const g1 = [...log.matchAll(/\[gate\] G1 (PASS|FAIL)/g)].pop();
+    const g3 = [...log.matchAll(/\[gate\] G3 (PASS|FAIL)/g)].pop();
+    if (!g1) warn("运行日志中没有 G1 记录，请先启动应用");
+    else if (g1[1] === "PASS") ok("G1 renderer 握手 PASS");
+    else fail("G1 renderer 握手 FAIL");
+    const g1c = [...log.matchAll(/\[gate\] G1-CONFIG (PASS|FAIL)/g)].pop();
+    if (!g1c) warn("运行日志中没有 G1-CONFIG 记录，请先启动应用");
+    else if (g1c[1] === "PASS") ok("G1-CONFIG 配置中心就绪 PASS");
+    else fail("G1-CONFIG 配置中心就绪 FAIL");
+    if (!g3) warn("运行日志中没有 G3 记录，请先启动应用");
+    else if (g3[1] === "PASS") ok("G3 窗口自检 PASS");
+    else fail("G3 窗口自检 FAIL");
+  } else {
+    warn("尚无 .gate.log，G1/G3 需在应用启动后验证");
+  }
+
+  console.log("G2 静态门禁报告");
+  console.log("----------------------------------------");
+  passes.forEach((m) => console.log(`  PASS  ${m}`));
+  warnings.forEach((m) => console.log(`  WARN  ${m}`));
+  failures.forEach((m) => console.log(`  FAIL  ${m}`));
+  console.log("----------------------------------------");
+  console.log(`结果：${failures.length ? "FAIL" : "PASS"}（${passes.length} 通过 / ${warnings.length} 警告 / ${failures.length} 失败）`);
+  process.exit(failures.length ? 1 : 0);
+}
+
+main();
