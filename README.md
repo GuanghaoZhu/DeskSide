@@ -1,6 +1,8 @@
 # 玻璃查询侧边栏
 
-半透明玻璃拟态桌面侧边栏。按配置项显示图标，定时执行只读 MySQL 查询，用红色角标显示计数；点击图标弹出列表，点击条目在默认浏览器打开对应链接。
+半透明玻璃拟态桌面侧边栏。按配置项显示图标，定时执行只读查询，用红色角标显示计数；点击图标弹出列表，点击条目在默认浏览器打开对应链接。
+
+支持多数据库：可同时配置多个 MySQL / SQLite 连接，每个图标各自指定查询哪个库。
 
 ## 快速开始
 
@@ -12,7 +14,8 @@ npm start
 - 日常配置全部在图形界面完成：**点击侧边栏顶部齿轮按钮**，或托盘菜单 → 「配置中心」。不需要也不建议手动编辑配置文件。
 - 开发模式：配置读写工程内 `config/sidebar.config.json`。
 - 安装版：首次启动自动把默认配置复制到 `%APPDATA%/玻璃查询侧边栏/sidebar.config.json`，图形界面保存时写入该文件。
-- 配置保存后立即生效：连接池、轮询、图标布局与角标同步更新。
+- 配置保存后立即生效：数据库连接、轮询、图标布局与角标同步更新。
+- 旧版单库配置（`version: 1`，只有 `database` 段）启动时自动迁移为 `databases` 数组，图标默认指向第一个库，无需手工改写。
 
 ## 配置中心
 
@@ -20,14 +23,14 @@ npm start
 
 | 页签 | 可编辑内容 |
 |---|---|
-| 数据库连接 | 主机、端口、用户名、密码（可切换显示/隐藏）、数据库名、字符集、连接超时；「测试连接」实时验证 |
+| 数据库连接 | 增删多个数据库；每个连接选择 MySQL 或 SQLite，填写对应参数；卡片内「测试」单独验证，底部「测试连接」一次测全部 |
 | 轮询 | 轮询间隔、单条查询超时 |
 | 外观 | 停靠左右、侧边栏宽度、图标尺寸与间距、内边距、面板尺寸、模糊、整体不透明度、底色、描边、角标颜色 |
-| 图标与查询 | 增删图标项；每项配置 id、名称、图标、颜色、计数 SQL、列表 SQL、链接模板/链接列、标题列、详情列 |
+| 图标与查询 | 增删图标项；每项配置数据库、id、名称、图标、颜色、计数 SQL、列表 SQL、链接模板/链接列、标题列、详情列 |
 
 底部按钮：
 
-- **测试连接**：用当前表单填写的连接参数执行 `SELECT 1`，结果显示在左下角，不写入配置。
+- **测试连接**：对全部数据库执行 `SELECT 1` / SQLite 可读性检查，逐个报告结果，不写入配置。
 - **放弃修改**：重新从已保存配置载入，丢弃当前表单改动。
 - **保存并生效**：先做本地校验（必填项、端口范围、SQL 只读性、id 唯一性），通过后原子写入配置并立即重载。校验失败会在左下角列出全部问题，不写入文件。
 
@@ -37,12 +40,19 @@ npm start
 
 ```json
 {
-  "version": 1,
-  "database": {
-    "host": "127.0.0.1", "port": 3306,
-    "user": "root", "password": "", "database": "workbench",
-    "charset": "utf8mb4", "connectTimeout": 10000
-  },
+  "version": 2,
+  "databases": [
+    {
+      "id": "main", "name": "主库", "type": "mysql",
+      "host": "127.0.0.1", "port": 3306,
+      "user": "root", "password": "", "database": "workbench",
+      "charset": "utf8mb4", "connectTimeout": 10000
+    },
+    {
+      "id": "local", "name": "本地报表", "type": "sqlite",
+      "file": "C:/data/report.db", "connectTimeout": 10000
+    }
+  ],
   "polling": { "intervalMs": 30000, "queryTimeoutMs": 10000 },
   "appearance": {
     "position": "right",
@@ -60,7 +70,7 @@ npm start
 
 | 字段 | 说明 |
 |---|---|
-| `database` | MySQL 连接参数。密码以明文存于本地配置文件，请勿提交到版本库 |
+| `databases` | 数据库连接数组，至少一项。`id` 唯一，图标通过 `dbId` 引用；`type` 取 `mysql` 或 `sqlite`。密码以明文存于本地配置文件，请勿提交到版本库 |
 | `polling.intervalMs` | 轮询间隔，最小 3000ms，默认 30000ms |
 | `polling.queryTimeoutMs` | 单条 SQL 超时，默认 10000ms |
 | `appearance.position` | `left` 或 `right`，面板自动出现在侧边栏内侧 |
@@ -78,6 +88,7 @@ npm start
 | `label` | 否 | 悬停提示与面板标题；省略时显示 id |
 | `icon` | 否 | 内置 Lucide 图标名，见下表；未知名称回退为圆点 |
 | `color` | 否 | 图标颜色，CSS 颜色值 |
+| `dbId` | 是 | 指定查询哪个数据库，对应 `databases[].id`；迁移旧配置时自动指向第一个库 |
 | `countSql` | 否 | 计数 SQL。取第一行第一个字段，优先识别 `total`/`count`/`cnt` 等列名 |
 | `sql` | 是 | 列表 SQL，结果用于弹出面板 |
 | `urlTemplate` | 否 | 链接模板，如 `https://example.com/ticket/{id}`，占位符用查询结果列名 |
@@ -85,9 +96,23 @@ npm start
 | `titleField` | 否 | 列表主标题列，默认 `title` |
 | `detailFields` | 否 | 列表副标题要显示的列名数组 |
 
-**安全约束**：`countSql` 与 `sql` 只允许只读语句（SELECT / SHOW / EXPLAIN / DESC / DESCRIBE / WITH）。`npm run check` 会拦截 DELETE / UPDATE / INSERT / DROP 等写入语句。跳转链接只允许 `http:` 与 `https:`。
+**安全约束**：`countSql` 与 `sql` 只允许只读语句（SELECT / SHOW / EXPLAIN / DESC / DESCRIBE / WITH / PRAGMA）。`npm run check` 会拦截 DELETE / UPDATE / INSERT / DROP 等写入语句。SQLite 连接额外以 `readOnly: true` 打开，即使 SQL 绕过校验也无法写入原文件。跳转链接只允许 `http:` 与 `https:`。
 
 **未配置 `countSql` 时**：用 `sql` 返回的行数作为角标计数，数据量大时建议单独写 `countSql`。
+
+### SQLite 连接
+
+```json
+{
+  "id": "local", "name": "本地报表", "type": "sqlite",
+  "file": "C:/data/report.db", "connectTimeout": 10000
+}
+```
+
+- 由 Electron 内置的 `node:sqlite` 打开，无需编译原生模块，安装包不依赖本机 sqlite3。
+- 以只读模式打开，写操作会被 SQLite 拒绝；相对路径按配置文件所在目录解析，界面提供「选择文件」按钮。
+- SQLite 没有查询超时机制，`polling.queryTimeoutMs` 仅对 MySQL 生效；大表计数建议在库内建索引。
+- 同一进程内多个 SQLite 文件各自独立句柄，互不影响；文件被其他程序写入时，下一次轮询即可读到新数据。
 
 ### 内置图标名
 
@@ -113,7 +138,7 @@ npm start
 npm run check
 ```
 
-- **G2**：配置结构、只读 SQL、图标名与 URL 配置静态校验；有 `.gate.log` 时附带检查 G1/G3 结果。
+- **G2**：配置结构、只读 SQL、图标名与 URL 配置静态校验，多库路由与 SQLite 只读实现检查，并自动执行 schema 迁移单测与连接层单测；有 `.gate.log` 时附带检查 G1/G3 结果。
 - **G1**：渲染进程就绪后向主进程握手，主进程 10s 未收到判 FAIL。
 - **G3**：主进程启动 2s 后检查可见、置顶、不抢焦点、在屏幕范围内，结果写入 `.gate.log`。
 - **G4**：人工确认。可调用 `window.sidebarAPI.capture()` 生成 `sidebar-capture.png` / `panel-capture.png`（位于 userData 目录）作为截图证据。
@@ -128,15 +153,16 @@ npm run dist:win
 
 产物在 `release/`：
 
-- `玻璃查询侧边栏-安装版-1.0.0.exe`（NSIS）
-- `玻璃查询侧边栏-便携版-1.0.0.exe`（portable）
+- `玻璃查询侧边栏-安装版-1.2.0.exe`（NSIS）
+- `玻璃查询侧边栏-便携版-1.2.0.exe`（portable）
 
 打包资源图标位于 `build/icon.png`。修改应用图标后重新打包即可。
 
 ## 常见问题
 
-- **角标一直显示 `!`**：数据库连不上或 SQL 报错。打开配置中心 → 「数据库连接」→「测试连接」核对参数；鼠标悬停角标可读具体错误。
+- **角标一直显示 `!`**：数据库连不上或 SQL 报错。打开配置中心 → 「数据库连接」→「测试连接」核对参数；鼠标悬停角标可读具体错误（错误信息会带上数据库名称，便于定位是哪个库）。
 - **点击条目没反应**：该条没有可用链接。在配置中心「图标与查询」页检查 `urlTemplate` 占位符列名是否与结果列一致，或填写 `urlField`。
 - **玻璃效果不明显**：在「外观」页提高模糊值、降低整体不透明度或调整底色 alpha；Windows 上需开启系统透明效果。
 - **图标数量太多放不下**：侧边栏图标区可滚动，也可以调小图标尺寸与间距。
-- **保存按钮提示校验失败**：按左下角列出的问题逐项修改（常见为 id 重复、SQL 含非只读语句、必填项为空）。
+- **保存按钮提示校验失败**：按左下角列出的问题逐项修改（常见为 id 重复、SQL 含非只读语句、必填项为空、图标引用了已删除的数据库）。
+- **SQLite 文件选不到**：文件选择器默认只列 `.db/.sqlite/.sqlite3`，可直接改选「全部文件」；路径也可手填。

@@ -1,24 +1,19 @@
-// main.js — 玻璃查询侧边栏主进程：窗口、托盘、MySQL 轮询、IPC、门禁记录。
+// main.js — 玻璃查询侧边栏主进程：窗口、托盘、多数据库轮询、IPC、门禁记录。
 // 平台差异一律走 platform.js，本文件零 process.platform 判断。
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell } = require("electron");
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog } = require("electron");
 const path = require("path");
 const fs = require("fs");
-const mysql = require("mysql2/promise");
 const platform = require("./platform");
+const schema = require("./config-schema");
+const databases = require("./database");
 
 const GATE_LOG = ".gate.log";
 const STATE_FILE = "sidebar-state.json";
-const SIDEBAR_DEFAULT = {
-  width: 72, itemSize: 48, gap: 14, padding: 12,
-  blur: 20, opacity: 0.55, tint: "rgba(255, 255, 255, 0.12)",
-  borderColor: "rgba(255, 255, 255, 0.30)", badgeColor: "#ff3b30",
-  panelWidth: 440, panelMaxHeight: 560, position: "right", showLabels: false
-};
-const POLL_DEFAULT = { intervalMs: 30000, queryTimeoutMs: 10000 };
 
 let config = null;
 let configPath = null;
-let pool = null;
+// dbId -> { type, label, pool | handle }；每个图标按 item.dbId 取自己的连接
+const connections = new Map();
 let win = null;
 let panel = null;
 let configWin = null;
@@ -29,6 +24,7 @@ let configWatcher = null;
 let watchDebounce = null;
 let suppressConfigWatch = false;
 let counts = {};
+let lastPollSummary = "";
 let g1Ready = false;
 let g1Timer = null;
 let panelReady = false;
@@ -68,37 +64,15 @@ function ensureConfig() {
     gateLog(`[config] 首次运行，已从模板生成配置文件：${configPath}`);
   }
 }
-function normalizeConfig(raw) {
-  const c = raw && typeof raw === "object" ? raw : {};
-  c.database = c.database && typeof c.database === "object" ? c.database : {};
-  c.polling = { ...POLL_DEFAULT, ...(c.polling || {}) };
-  c.appearance = { ...SIDEBAR_DEFAULT, ...(c.appearance || {}) };
-  c.items = Array.isArray(c.items) ? c.items : [];
-  c.items = c.items
-    .filter((it) => it && typeof it === "object" && it.id && it.sql)
-    .map((it, i) => ({
-      id: String(it.id),
-      label: String(it.label || it.id),
-      icon: String(it.icon || "circle"),
-      color: String(it.color || "#7aa2ff"),
-      countSql: it.countSql ? String(it.countSql) : "",
-      sql: String(it.sql),
-      urlField: it.urlField ? String(it.urlField) : "",
-      urlTemplate: it.urlTemplate ? String(it.urlTemplate) : "",
-      titleField: String(it.titleField || "title"),
-      detailFields: Array.isArray(it.detailFields) ? it.detailFields.map(String) : [],
-      _index: i
-    }));
-  return c;
-}
 function loadConfig() {
   try {
-    config = normalizeConfig(JSON.parse(fs.readFileSync(configPath, "utf8")));
-    gateLog(`[config] 已加载 ${config.items.length} 个查询项，轮询间隔 ${config.polling.intervalMs}ms`);
+    config = schema.normalizeConfig(JSON.parse(fs.readFileSync(configPath, "utf8")));
+    const dbText = config.databases.map((d) => `${d.name}(${d.type})`).join("、") || "未配置";
+    gateLog(`[config] 已加载 ${config.items.length} 个查询项，${config.databases.length} 个数据库：${dbText}，轮询间隔 ${config.polling.intervalMs}ms`);
     return true;
   } catch (e) {
     gateLog(`[config] FAIL 读取配置失败：${e.message}（${configPath}）`);
-    config = normalizeConfig(null);
+    config = schema.normalizeConfig(null);
     return false;
   }
 }
@@ -106,54 +80,13 @@ function publicConfig() {
   if (!config) return null;
   return {
     appearance: config.appearance,
+    databases: config.databases.map(({ id, name, type }) => ({ id, name, type })),
     items: config.items.map(({ _index, ...rest }) => rest)
   };
 }
 // ---------- 配置校验 / 写入 / 连接测试 ----------
-const READ_ONLY_KEYWORDS = new Set(["SELECT", "SHOW", "EXPLAIN", "DESC", "DESCRIBE", "WITH"]);
-function sqlStartKeywords(sql) {
-  const cleaned = String(sql || "")
-    .replace(/'(?:''|[^'])*'/g, "''")
-    .replace(/"(?:[^"])*"/g, '""')
-    .replace(/`[^`]*`/g, "``")
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/--[^\n]*/g, " ");
-  return cleaned.split(";").map((s) => {
-    const t = s.trim().replace(/^\(+/, "").trim();
-    return (t.match(/^[A-Za-z]+/) || [""])[0].toUpperCase();
-  }).filter(Boolean);
-}
 function validateConfig(cfg) {
-  const errors = [];
-  if (!cfg || typeof cfg !== "object") return ["配置内容无效"];
-  const d = cfg.database || {};
-  ["host", "user", "database"].forEach((k) => {
-    if (!String(d[k] || "").trim()) errors.push(`数据库连接：${k} 不能为空`);
-  });
-  if (d.port && (!Number.isInteger(Number(d.port)) || Number(d.port) < 1 || Number(d.port) > 65535)) {
-    errors.push("数据库连接：端口需在 1–65535 之间");
-  }
-  const p = cfg.polling || {};
-  if (Number(p.intervalMs) < 3000) errors.push("轮询间隔不能小于 3000 毫秒");
-  if (Number(p.queryTimeoutMs) < 1000) errors.push("查询超时不能小于 1000 毫秒");
-  const a = cfg.appearance || {};
-  if (!["left", "right"].includes(a.position)) errors.push("停靠位置只能是左侧或右侧");
-  const items = Array.isArray(cfg.items) ? cfg.items : [];
-  if (!items.length) errors.push("至少需要保留一个图标与查询项");
-  const ids = new Set();
-  items.forEach((it, i) => {
-    const where = `第 ${i + 1} 项`;
-    if (!String(it.id || "").trim()) errors.push(`${where}：标识不能为空`);
-    else if (ids.has(String(it.id))) errors.push(`${where}：标识重复（${it.id}）`);
-    else ids.add(String(it.id));
-    if (!String(it.sql || "").trim()) errors.push(`${where}：列表 SQL 不能为空`);
-    [["列表 SQL", it.sql], ["计数 SQL", it.countSql]].forEach(([label, sql]) => {
-      if (!sql) return;
-      const bad = sqlStartKeywords(sql).filter((k) => !READ_ONLY_KEYWORDS.has(k));
-      if (bad.length) errors.push(`${where}：${label}含非只读语句（${bad.join(", ")}）`);
-    });
-  });
-  return errors;
+  return schema.validateConfig(cfg);
 }
 function saveConfigFile(cfg) {
   const tmp = `${configPath}.tmp`;
@@ -162,35 +95,11 @@ function saveConfigFile(cfg) {
   try { fs.renameSync(tmp, configPath); }
   catch (_) { fs.copyFileSync(tmp, configPath); fs.unlinkSync(tmp); }
 }
-async function testDatabase(d) {
-  let conn = null;
-  try {
-    conn = await mysql.createConnection({
-      host: d.host,
-      port: Number(d.port) || 3306,
-      user: d.user,
-      password: d.password || "",
-      database: d.database || undefined,
-      charset: d.charset || "utf8mb4",
-      connectTimeout: Number(d.connectTimeout) || 10000
-    });
-    const [rows] = await conn.query("SELECT 1 AS ok");
-    return { ok: rows && rows[0] && rows[0].ok === 1, message: "连接成功，数据库可访问" };
-  } catch (e) {
-    return { ok: false, message: String(e.message || e) };
-  } finally {
-    if (conn) { try { await conn.end(); } catch (_) {} }
-  }
+function testDatabase(d) {
+  return databases.testDatabase(d || {}, path.dirname(configPath));
 }
 function editableConfig() {
-  if (!config) return null;
-  return {
-    version: config.version || 1,
-    database: { ...config.database },
-    polling: { ...config.polling },
-    appearance: { ...config.appearance },
-    items: config.items.map(({ _index, ...rest }) => rest)
-  };
+  return schema.editableConfig(config);
 }
 function watchConfig() {
   if (!app.isPackaged || configWatcher) return;
@@ -208,31 +117,46 @@ function watchConfig() {
   }
 }
 
-// ---------- MySQL ----------
-function createPool() {
-  if (pool) { pool.end().catch(() => {}); pool = null; }
-  const d = config.database;
-  if (!d.host || !d.user || !d.database) {
-    gateLog("[db] 未填写完整连接信息（host/user/database），仅显示配置错误");
+// ---------- 数据库连接 ----------
+// 每个配置数据库各自一条连接：MySQL 用连接池，SQLite 用只读句柄。
+// 图标按 item.dbId 路由，跨库查询互不干扰。
+function closeConnections() {
+  for (const conn of connections.values()) databases.closeConnection(conn);
+  connections.clear();
+}
+function createConnections() {
+  closeConnections();
+  if (!config || !config.databases.length) {
+    gateLog("[db] 未配置任何数据库，仅显示配置错误");
     return;
   }
-  pool = mysql.createPool({
-    host: d.host,
-    port: Number(d.port) || 3306,
-    user: d.user,
-    password: d.password || "",
-    database: d.database,
-    charset: d.charset || "utf8mb4",
-    connectTimeout: Number(d.connectTimeout) || 10000,
-    waitForConnections: true,
-    connectionLimit: Math.max(2, Math.min(config.items.length || 1, 8)),
-    queueLimit: 0
-  });
-  gateLog(`[db] 连接池已创建 ${d.user}@${d.host}:${Number(d.port) || 3306}/${d.database}`);
+  const baseDir = path.dirname(configPath);
+  for (const d of config.databases) {
+    const limit = Math.max(2, Math.min(config.items.filter((it) => it.dbId === d.id).length || 1, 8));
+    try {
+      const conn = databases.openConnection(d, { baseDir, limit });
+      connections.set(d.id, conn);
+      if (conn.type === "sqlite") gateLog(`[db] SQLite 已打开（只读）：${d.name} → ${conn.file}`);
+      else gateLog(`[db] MySQL 连接池已创建：${d.name} → ${d.user}@${d.host}:${d.port}/${d.database}`);
+    } catch (e) {
+      gateLog(`[db] 数据库「${d.name}」连接失败：${e.message}`);
+    }
+  }
+  gateLog(`[db] 已建立 ${connections.size}/${config.databases.length} 个数据库连接`);
 }
-function query(sql) {
-  if (!pool) return Promise.reject(new Error("数据库未连接，请检查配置文件中的 database 段"));
-  return pool.query({ sql, timeout: Number(config.polling.queryTimeoutMs) || 10000 });
+function connectionFor(dbId) {
+  if (dbId && connections.has(dbId)) return connections.get(dbId);
+  const first = connections.values().next();
+  return first.done ? null : first.value;
+}
+async function query(dbId, sql) {
+  const conn = connectionFor(dbId);
+  if (!conn) throw new Error("数据库未连接，请在配置中心检查数据库连接");
+  try {
+    return await databases.runQuery(conn, sql, Number(config.polling.queryTimeoutMs) || 10000);
+  } catch (e) {
+    throw new Error(`${conn.label || conn.id}：${e.message || e}`);
+  }
 }
 function extractCount(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return 0;
@@ -251,13 +175,21 @@ async function refreshCounts() {
   for (const item of config.items) {
     try {
       const sql = item.countSql || item.sql;
-      const [rows] = await query(sql);
-      snapshot[item.id] = { count: extractCount(rows), error: null };
+      const rows = await query(item.dbId, sql);
+      snapshot[item.id] = { count: extractCount(rows), error: null, dbId: item.dbId };
     } catch (e) {
-      snapshot[item.id] = { count: null, error: String(e.message || e) };
+      snapshot[item.id] = { count: null, error: String(e.message || e), dbId: item.dbId };
     }
   }
   counts = snapshot;
+  const summary = Object.entries(snapshot)
+    .map(([id, v]) => `${id}=${v.error ? "ERR" : v.count}`)
+    .join(" ");
+  // 只在结果变化时记录，避免每轮轮询写满日志
+  if (summary !== lastPollSummary) {
+    lastPollSummary = summary;
+    gateLog(`[poll] ${summary}`);
+  }
   if (win && !win.isDestroyed()) win.webContents.send("counts:updated", snapshot);
   pollBusy = false;
 }
@@ -507,7 +439,7 @@ function refreshTrayMenu() {
 }
 function reloadConfig() {
   if (!loadConfig()) return;
-  createPool();
+  createConnections();
   if (win && !win.isDestroyed()) {
     win.webContents.send("config:updated", publicConfig());
     applyLayout();
@@ -539,14 +471,26 @@ function registerIpc() {
   ipcMain.on("config:open", () => showConfigWindow());
   ipcMain.on("config:close", () => releaseConfigFocus());
   ipcMain.handle("config:test", async (_e, d) => testDatabase(d || {}));
+  ipcMain.handle("db:pickFile", async () => {
+    const options = {
+      title: "选择 SQLite 数据库文件",
+      properties: ["openFile"],
+      filters: [{ name: "SQLite 数据库", extensions: ["db", "sqlite", "sqlite3"] }, { name: "全部文件", extensions: ["*"] }]
+    };
+    const parent = configWin && !configWin.isDestroyed() ? configWin : null;
+    const r = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+    return r.canceled || !r.filePaths.length ? "" : r.filePaths[0];
+  });
   ipcMain.handle("config:save", async (_e, next) => {
-    const errors = validateConfig(next);
+    // 先归一化再校验：补齐默认值、迁移旧结构，落盘内容始终是 v2
+    const normalized = schema.normalizeConfig(next);
+    const errors = validateConfig(normalized);
     if (errors.length) return { ok: false, errors };
     try {
       suppressConfigWatch = true;
-      saveConfigFile(next);
+      saveConfigFile(normalized);
       loadConfig();
-      createPool();
+      createConnections();
       if (win && !win.isDestroyed()) win.webContents.send("config:updated", publicConfig());
       applyLayout();
       hidePanel();
@@ -572,7 +516,7 @@ function registerIpc() {
     const item = config.items.find((i) => i.id === id);
     if (!item) return { id, rows: [], error: "未找到该配置项" };
     try {
-      const [rows] = await query(item.sql);
+      const rows = await query(item.dbId, item.sql);
       return { id, rows: Array.isArray(rows) ? rows : [], error: null, item };
     } catch (e) {
       return { id, rows: [], error: String(e.message || e), item };
@@ -634,7 +578,7 @@ if (!gotLock) {
     gateLog(`[gate] app starting v${app.getVersion()}`);
     ensureConfig();
     loadConfig();
-    createPool();
+    createConnections();
     watchConfig();
     registerIpc();
     createSidebar();
@@ -657,6 +601,6 @@ if (!gotLock) {
     clearTimeout(dragFallbackTimer);
     clearTimeout(watchDebounce);
     if (configWatcher) { try { configWatcher.close(); } catch (_) {} }
-    if (pool) { try { pool.end(); } catch (_) {} }
+    closeConnections();
   });
 }

@@ -59,14 +59,32 @@ function main() {
   catch (e) { fail(`配置文件 JSON 解析失败：${e.message}`); return; }
   ok("配置文件 JSON 结构有效");
 
-  const d = cfg.database || {};
-  ["host", "user", "database"].forEach((k) => {
-    if (!d[k]) fail(`database.${k} 未填写`);
-  });
-  if (d.port && (!Number.isInteger(Number(d.port)) || Number(d.port) < 1 || Number(d.port) > 65535)) {
-    fail("database.port 不是有效端口");
+  const dbs = Array.isArray(cfg.databases) ? cfg.databases : [];
+  if (!dbs.length) {
+    if (cfg.database) warn("配置仍是 v1 单库结构（database 段），启动时会自动迁移为 databases 数组");
+    else fail("databases 为空，至少需要一个数据库连接");
+  } else {
+    const dbIds = new Set();
+    dbs.forEach((db, i) => {
+      const where = `databases[${i}](${db && db.name ? db.name : "未命名"})`;
+      if (!db || !db.id) { fail(`${where} 缺少 id`); return; }
+      if (dbIds.has(String(db.id))) fail(`${where} id 重复`);
+      dbIds.add(String(db.id));
+      const type = db.type === "sqlite" ? "sqlite" : "mysql";
+      if (type === "sqlite") {
+        if (!db.file) fail(`${where} 未填写 SQLite 文件路径`);
+        else ok(`${where} SQLite 文件已配置（只读打开）`);
+      } else {
+        const missing = ["host", "user", "database"].filter((k) => !db[k]);
+        if (missing.length) fail(`${where} 缺少 ${missing.join("/")}`);
+        else ok(`${where} MySQL 连接参数齐全`);
+      }
+      if (db.port && (!Number.isInteger(Number(db.port)) || Number(db.port) < 1 || Number(db.port) > 65535)) {
+        fail(`${where} port 不是有效端口`);
+      }
+    });
   }
-  if (d.host && d.user && d.database) ok("MySQL 连接参数齐全");
+  const dbIdsForItems = new Set(dbs.map((d) => String(d && d.id)));
 
   const p = cfg.polling || {};
   if (p.intervalMs != null && Number(p.intervalMs) < 3000) warn("polling.intervalMs 小于 3000ms，会被主进程抬到 3000ms");
@@ -91,6 +109,11 @@ function main() {
     if (!it.sql) fail(`${where} 缺少 sql`);
     else checkSql(it.sql, `${where}.sql`);
     if (it.countSql) checkSql(it.countSql, `${where}.countSql`);
+    if (dbIdsForItems.size) {
+      if (!it.dbId) fail(`${where} 未指定 dbId，无法确定查询哪个数据库`);
+      else if (!dbIdsForItems.has(String(it.dbId))) fail(`${where}.dbId "${it.dbId}" 未在 databases 中定义`);
+      else ok(`${where} 绑定数据库 ${it.dbId}`);
+    }
     if (!it.label) warn(`${where} 未设置 label，悬停提示会显示 id`);
     if (it.icon && !iconNames.has(String(it.icon))) fail(`${where}.icon "${it.icon}" 不在内置图标表中`);
     if (it.urlTemplate && !/\{[^{}]+\}/.test(it.urlTemplate)) warn(`${where}.urlTemplate 没有 {字段} 占位符，每行会打开同一个链接`);
@@ -216,6 +239,56 @@ function main() {
     }
   } catch (e) {
     fail(`配置窗口焦点链静态检查失败：${e.message}`);
+  }
+
+  // 多库路由与 SQLite 支持检查：每个图标按 dbId 取连接，SQLite 必须只读打开
+  try {
+    const mainSrc = fs.readFileSync(MAIN, "utf8");
+    const preloadSrc = fs.readFileSync(PRELOAD, "utf8");
+    const dbSrc = fs.readFileSync(path.join(ROOT, "src", "database.js"), "utf8");
+    const schemaSrc = fs.readFileSync(path.join(ROOT, "src", "config-schema.js"), "utf8");
+    const cfgUi = fs.readFileSync(path.join(ROOT, "src", "renderer", "config.js"), "utf8");
+    const missing = [];
+    if (!/query\(item\.dbId,/.test(mainSrc) || !/query\(item\.dbId, item\.sql\)/.test(mainSrc)) {
+      missing.push("轮询/列表查询未按 item.dbId 路由");
+    }
+    if (!/require\("node:sqlite"\)/.test(dbSrc) || !/readOnly:\s*true/.test(dbSrc)) {
+      missing.push("SQLite 未用 node:sqlite 只读打开");
+    }
+    if (!/databases/.test(schemaSrc) || !/dbId/.test(schemaSrc)) {
+      missing.push("配置 schema 未支持 databases/dbId");
+    }
+    if (!/value="sqlite"/.test(cfgUi) || !/f-dbId/.test(cfgUi)) {
+      missing.push("配置中心缺少数据库类型选择或图标-数据库绑定");
+    }
+    if (!/pickSqliteFile/.test(preloadSrc) || !/db:pickFile/.test(mainSrc)) {
+      missing.push("缺少 SQLite 文件选择通道");
+    }
+    if (!missing.length) ok("多库路由：图标按 dbId 分库查询，SQLite 只读打开，配置界面可切换类型");
+    else fail(`多库支持不完整：${missing.join("；")}`);
+  } catch (e) {
+    fail(`多库支持静态检查失败：${e.message}`);
+  }
+
+  // 单元测试：schema 迁移/校验 + 连接层只读与多库隔离
+  try {
+    const { execFileSync } = require("child_process");
+    const suites = [
+      ["scripts/test_config_schema.js", "配置 schema 单测"],
+      ["scripts/test_databases.js", "连接层单测"]
+    ];
+    suites.forEach(([rel, label]) => {
+      try {
+        const out = execFileSync(process.execPath, [path.join(ROOT, rel)], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+        const line = out.trim().split("\n").pop();
+        ok(`${label}通过：${line.replace(/^.*?：/, "")}`);
+      } catch (e) {
+        const detail = String(e.stderr || e.stdout || e.message).trim().split("\n").slice(-3).join(" / ");
+        fail(`${label}单测失败：${detail}`);
+      }
+    });
+  } catch (e) {
+    fail(`单元测试执行失败：${e.message}`);
   }
 
   // 运行时门禁：只有应用跑过一次、.gate.log 存在才检查

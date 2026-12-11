@@ -43,6 +43,7 @@
 }
 .cfg-card h3 { margin: 0 0 12px; font-size: 13px; font-weight: 600; letter-spacing: .2px; }
 .cfg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; }
+.cfg-grid .wide { grid-column: 1 / -1; }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field.narrow { max-width: 240px; }
 .field > span:first-child { font-size: 11px; color: rgba(245,247,255,.68); }
@@ -70,6 +71,21 @@ input[type="color"] { width: 40px !important; flex: 0 0 40px; padding: 2px !impo
 
 .items-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .items-head .cfg-note { margin-top: 4px; }
+
+/* 数据库卡片：每个连接一张，类型切换隐藏无关字段 */
+.db-container { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.db-card {
+  border: 1px solid rgba(255,255,255,.14); border-radius: 12px;
+  background: rgba(255,255,255,.05); padding: 12px;
+}
+.db-top { display: flex; align-items: flex-end; gap: 10px; }
+.db-top .field { flex: 1; }
+.db-top .field.small { max-width: 150px; }
+.db-top .field.narrow { max-width: 170px; }
+.db-fields { margin-top: 10px; padding-top: 10px; border-top: 1px dashed rgba(255,255,255,.14); }
+.db-fields[hidden] { display: none; }
+.file-wrap { display: flex; gap: 6px; align-items: center; }
+.file-wrap input { flex: 1; }
 .items-container { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .item-card {
   border: 1px solid rgba(255,255,255,.14); border-radius: 12px;

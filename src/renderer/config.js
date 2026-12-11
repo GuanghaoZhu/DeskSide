@@ -1,10 +1,11 @@
-// config.js — 配置中心表单：连接、轮询、外观、图标查询项的增删改与保存。
+// config.js — 配置中心表单：多数据库连接（MySQL / SQLite）、轮询、外观、图标查询项的增删改与保存。
 (() => {
   const api = window.sidebarAPI;
   if (!api) return;
 
   const $ = (id) => document.getElementById(id);
   const statusEl = $("cfgStatus");
+  const dbEl = $("dbContainer");
   const itemsEl = $("itemsContainer");
   const iconNames = Object.keys(LUCIDE_ICONS);
 
@@ -22,17 +23,158 @@
     return Number.isFinite(n) ? n : fallback;
   }
 
+  // ---------- 数据库卡片 ----------
+  function dbCards() {
+    return [...dbEl.querySelectorAll(".db-card")];
+  }
+  function dbIds() {
+    return dbCards().map((c) => c.dataset.dbId);
+  }
+  function nextDbId() {
+    const used = new Set(dbIds());
+    let i = 1;
+    while (used.has(`db${i}`)) i += 1;
+    return `db${i}`;
+  }
+
+  function readDbCard(card) {
+    const type = card.querySelector(".f-db-type").value === "sqlite" ? "sqlite" : "mysql";
+    const base = {
+      id: card.dataset.dbId,
+      name: card.querySelector(".f-db-name").value.trim() || card.dataset.dbId,
+      type,
+      connectTimeout: Number(card.querySelector(".f-db-timeout").value) || 10000
+    };
+    if (type === "sqlite") {
+      return { ...base, file: card.querySelector(".f-db-file").value.trim() };
+    }
+    return {
+      ...base,
+      host: card.querySelector(".f-db-host").value.trim(),
+      port: Number(card.querySelector(".f-db-port").value) || 3306,
+      user: card.querySelector(".f-db-user").value.trim(),
+      password: card.querySelector(".f-db-password").value,
+      database: card.querySelector(".f-db-database").value.trim(),
+      charset: card.querySelector(".f-db-charset").value.trim() || "utf8mb4"
+    };
+  }
+
+  function makeDbCard(db) {
+    const type = db.type === "sqlite" ? "sqlite" : "mysql";
+    const card = document.createElement("div");
+    card.className = "db-card";
+    card.dataset.dbId = db.id || nextDbId();
+    card.innerHTML = `
+      <div class="db-top">
+        <label class="field"><span>名称</span><input class="f-db-name" type="text" value="${esc(db.name || "")}" placeholder="例如：生产库 / 本地报表" /></label>
+        <label class="field small"><span>类型</span><select class="f-db-type">
+          <option value="mysql"${type === "mysql" ? " selected" : ""}>MySQL</option>
+          <option value="sqlite"${type === "sqlite" ? " selected" : ""}>SQLite</option>
+        </select></label>
+        <label class="field narrow"><span>连接超时（毫秒）</span><input class="f-db-timeout" type="number" min="1000" step="500" value="${Number(db.connectTimeout) || 10000}" /></label>
+        <div class="item-actions">
+          <button type="button" class="btn ghost small f-db-test">测试</button>
+          <button type="button" class="btn danger small f-db-remove">删除</button>
+        </div>
+      </div>
+      <div class="db-fields" data-type="mysql"${type === "mysql" ? "" : " hidden"}>
+        <div class="cfg-grid">
+          <label class="field"><span>主机地址</span><input class="f-db-host" type="text" value="${esc(db.host || "")}" placeholder="127.0.0.1" /></label>
+          <label class="field narrow"><span>端口</span><input class="f-db-port" type="number" min="1" max="65535" value="${Number(db.port) || 3306}" /></label>
+          <label class="field"><span>用户名</span><input class="f-db-user" type="text" value="${esc(db.user || "")}" placeholder="root" /></label>
+          <label class="field"><span>密码</span><span class="pwd-wrap"><input class="f-db-password" type="password" value="${esc(db.password || "")}" placeholder="留空表示无密码" /><button type="button" class="pwd-toggle">显示</button></span></label>
+          <label class="field"><span>数据库名</span><input class="f-db-database" type="text" value="${esc(db.database || "")}" placeholder="workbench" /></label>
+          <label class="field"><span>字符集</span><input class="f-db-charset" type="text" value="${esc(db.charset || "utf8mb4")}" placeholder="utf8mb4" /></label>
+        </div>
+      </div>
+      <div class="db-fields" data-type="sqlite"${type === "sqlite" ? "" : " hidden"}>
+        <div class="cfg-grid">
+          <label class="field wide"><span>SQLite 文件路径</span><span class="file-wrap"><input class="f-db-file" type="text" value="${esc(db.file || "")}" placeholder="C:\\data\\report.db" /><button type="button" class="btn ghost small f-db-pick">选择文件</button></span></label>
+        </div>
+        <p class="cfg-note">以只读方式打开，自动拒绝任何写操作；相对路径按配置文件所在目录解析。</p>
+      </div>`;
+
+    const typeSelect = card.querySelector(".f-db-type");
+    const toggleType = () => {
+      const t = typeSelect.value === "sqlite" ? "sqlite" : "mysql";
+      card.querySelectorAll(".db-fields").forEach((el) => {
+        el.hidden = el.dataset.type !== t;
+      });
+    };
+    typeSelect.addEventListener("change", toggleType);
+
+    card.querySelector(".f-db-name").addEventListener("input", syncDbOptions);
+
+    const pwd = card.querySelector(".f-db-password");
+    card.querySelector(".pwd-toggle").addEventListener("click", (e) => {
+      const show = pwd.type === "password";
+      pwd.type = show ? "text" : "password";
+      e.target.textContent = show ? "隐藏" : "显示";
+    });
+
+    card.querySelector(".f-db-pick").addEventListener("click", async () => {
+      try {
+        const file = await api.pickSqliteFile();
+        if (file) card.querySelector(".f-db-file").value = file;
+      } catch (e) {
+        setStatus(`选择文件失败：${e && e.message ? e.message : e}`, "error");
+      }
+    });
+
+    card.querySelector(".f-db-test").addEventListener("click", async (e) => {
+      const btn = e.target;
+      const snapshot = readDbCard(card);
+      setStatus(`正在测试「${snapshot.name}」…`, null);
+      btn.disabled = true;
+      try {
+        const r = await api.testConnection(snapshot);
+        setStatus(`${snapshot.name}：${r.message}`, r.ok ? "success" : "error");
+      } catch (err) {
+        setStatus(`测试失败：${err && err.message ? err.message : err}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    card.querySelector(".f-db-remove").addEventListener("click", () => {
+      if (dbCards().length <= 1) {
+        setStatus("至少保留一个数据库连接", "error");
+        return;
+      }
+      card.remove();
+      syncDbOptions();
+      setStatus("已删除数据库，保存后生效", null);
+    });
+
+    toggleType();
+    return card;
+  }
+
+  function renderDatabases(list) {
+    dbEl.innerHTML = "";
+    (list || []).forEach((db) => dbEl.appendChild(makeDbCard(db)));
+  }
+
+  // 图标项里的数据库下拉：选项随数据库卡片增删改名实时同步，尽量保留原选择
+  function syncDbOptions() {
+    const options = dbCards().map((c) => ({
+      id: c.dataset.dbId,
+      name: c.querySelector(".f-db-name").value.trim() || c.dataset.dbId
+    }));
+    itemsEl.querySelectorAll(".f-dbId").forEach((sel) => {
+      const prev = sel.value;
+      sel.innerHTML = options.length
+        ? options.map((o) => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join("")
+        : `<option value="">（先添加数据库）</option>`;
+      sel.value = options.some((o) => o.id === prev) ? prev : (options[0] ? options[0].id : "");
+    });
+  }
+
   // ---------- 表单读写 ----------
   function fillForm(cfg) {
     if (!cfg) return;
-    const d = cfg.database || {}, p = cfg.polling || {}, a = cfg.appearance || {};
-    $("dbHost").value = d.host || "";
-    $("dbPort").value = d.port || 3306;
-    $("dbUser").value = d.user || "";
-    $("dbPassword").value = d.password || "";
-    $("dbDatabase").value = d.database || "";
-    $("dbCharset").value = d.charset || "utf8mb4";
-    $("dbTimeout").value = d.connectTimeout || 10000;
+    const p = cfg.polling || {}, a = cfg.appearance || {};
+    renderDatabases(cfg.databases || []);
 
     $("pollInterval").value = p.intervalMs || 30000;
     $("pollTimeout").value = p.queryTimeoutMs || 10000;
@@ -52,21 +194,13 @@
     $("appBadgeText").value = a.badgeColor || "#ff3b30";
 
     renderItems(cfg.items || []);
-    setStatus(`已载入 ${(cfg.items || []).length} 个图标配置`, null);
+    setStatus(`已载入 ${(cfg.items || []).length} 个图标、${(cfg.databases || []).length} 个数据库`, null);
   }
 
   function collectForm() {
     return {
-      version: 1,
-      database: {
-        host: $("dbHost").value.trim(),
-        port: num("dbPort", 3306),
-        user: $("dbUser").value.trim(),
-        password: $("dbPassword").value,
-        database: $("dbDatabase").value.trim(),
-        charset: $("dbCharset").value.trim() || "utf8mb4",
-        connectTimeout: num("dbTimeout", 10000)
-      },
+      version: 2,
+      databases: dbCards().map(readDbCard),
       polling: {
         intervalMs: num("pollInterval", 30000),
         queryTimeoutMs: num("pollTimeout", 10000)
@@ -90,6 +224,7 @@
         label: card.querySelector(".f-label").value.trim(),
         icon: card.querySelector(".f-icon").value,
         color: card.querySelector(".f-color").value,
+        dbId: card.querySelector(".f-dbId").value,
         countSql: card.querySelector(".f-countSql").value.trim(),
         sql: card.querySelector(".f-sql").value.trim(),
         urlTemplate: card.querySelector(".f-urlTemplate").value.trim(),
@@ -111,6 +246,7 @@
   function makeItemCard(item) {
     const card = document.createElement("div");
     card.className = "item-card";
+    card.dataset.dbIdWanted = item.dbId || "";
     card.innerHTML = `
       <div class="item-top">
         <div class="item-icon-preview">${lucideSvg(item.icon || "circle", 18, item.color || "#7aa2ff")}</div>
@@ -123,6 +259,7 @@
         </div>
       </div>
       <div class="item-grid">
+        <label class="field"><span>数据库</span><select class="f-dbId"></select></label>
         <label class="field wide"><span>计数 SQL（留空则用列表行数）</span><textarea class="f-countSql" rows="2" placeholder="SELECT COUNT(*) AS total FROM ...">${esc(item.countSql || "")}</textarea></label>
         <label class="field wide"><span>列表 SQL（只读）</span><textarea class="f-sql" rows="3" placeholder="SELECT id, title, url FROM ... LIMIT 100">${esc(item.sql || "")}</textarea></label>
         <label class="field"><span>链接模板（支持 {列名}）</span><input class="f-urlTemplate" type="text" value="${esc(item.urlTemplate || "")}" placeholder="https://example.com/ticket/{id}" /></label>
@@ -147,6 +284,13 @@
   function renderItems(items) {
     itemsEl.innerHTML = "";
     items.forEach((item) => itemsEl.appendChild(makeItemCard(item)));
+    syncDbOptions();
+    // 同步时无效值会落到首项，这里把原配置里有效的 dbId 还原
+    [...itemsEl.querySelectorAll(".item-card")].forEach((card) => {
+      const wanted = card.dataset.dbIdWanted;
+      const sel = card.querySelector(".f-dbId");
+      if (wanted && [...sel.options].some((o) => o.value === wanted)) sel.value = wanted;
+    });
   }
 
   // ---------- 交互 ----------
@@ -180,24 +324,28 @@
     $("cfgClose").innerHTML = lucideSvg("x", 15, "currentColor");
     $("cfgClose").addEventListener("click", () => api.closeConfig());
 
-    $("showPwd").addEventListener("click", () => {
-      const input = $("dbPassword");
-      const show = input.type === "password";
-      input.type = show ? "text" : "password";
-      $("showPwd").textContent = show ? "隐藏" : "显示";
-    });
-
     $("appBadge").addEventListener("input", () => { $("appBadgeText").value = $("appBadge").value; });
     $("appBadgeText").addEventListener("change", () => {
       const v = $("appBadgeText").value.trim();
       if (/^#[0-9a-f]{6}$/i.test(v)) $("appBadge").value = v;
     });
 
+    $("addDb").addEventListener("click", () => {
+      const card = makeDbCard({ id: nextDbId(), name: "新数据库", type: "mysql" });
+      dbEl.appendChild(card);
+      syncDbOptions();
+      card.querySelector(".f-db-name").focus();
+      setStatus("已新增数据库，填写参数后保存", null);
+    });
+
     $("addItem").addEventListener("click", () => {
+      const firstDb = dbCards()[0];
       const card = makeItemCard({
-        icon: "circle", color: "#7aa2ff", titleField: "title", detailFields: []
+        icon: "circle", color: "#7aa2ff", titleField: "title", detailFields: [],
+        dbId: firstDb ? firstDb.dataset.dbId : ""
       });
       itemsEl.appendChild(card);
+      syncDbOptions();
       card.querySelector(".f-id").focus();
       setStatus("已新增一项，保存后生效", null);
     });
@@ -208,11 +356,18 @@
     });
 
     $("cfgTest").addEventListener("click", async () => {
-      setStatus("正在测试数据库连接…", null);
+      const cards = dbCards();
+      if (!cards.length) { setStatus("还没有数据库连接", "error"); return; }
+      const snapshots = cards.map(readDbCard);
+      setStatus(`正在测试 ${cards.length} 个数据库…`, null);
       $("cfgTest").disabled = true;
       try {
-        const r = await api.testConnection(collectForm().database);
-        setStatus(r.message, r.ok ? "success" : "error");
+        const results = await Promise.all(snapshots.map((d) => api.testConnection(d)));
+        const failed = results
+          .map((r, i) => ({ r, name: snapshots[i].name }))
+          .filter((x) => !x.r.ok);
+        if (!failed.length) setStatus(`${results.length} 个数据库全部连接成功`, "success");
+        else setStatus("连接失败：" + failed.map((x) => `${x.name}（${x.r.message}）`).join("；"), "error");
       } catch (e) {
         setStatus(`测试失败：${e && e.message ? e.message : e}`, "error");
       } finally {

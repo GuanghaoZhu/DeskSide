@@ -26,17 +26,14 @@
     <div class="cfg-body" id="cfgBody">
       <section data-panel="database" class="cfg-section active">
         <div class="cfg-card">
-          <h3>连接参数</h3>
-          <div class="cfg-grid">
-            <label class="field"><span>主机地址</span><input id="dbHost" type="text" placeholder="127.0.0.1" /></label>
-            <label class="field narrow"><span>端口</span><input id="dbPort" type="number" min="1" max="65535" placeholder="3306" /></label>
-            <label class="field"><span>用户名</span><input id="dbUser" type="text" placeholder="root" /></label>
-            <label class="field"><span>密码</span><span class="pwd-wrap"><input id="dbPassword" type="password" placeholder="留空表示无密码" /><button type="button" id="showPwd" class="pwd-toggle">显示</button></span></label>
-            <label class="field"><span>数据库名</span><input id="dbDatabase" type="text" placeholder="workbench" /></label>
-            <label class="field"><span>字符集</span><input id="dbCharset" type="text" placeholder="utf8mb4" /></label>
-            <label class="field narrow"><span>连接超时（毫秒）</span><input id="dbTimeout" type="number" min="1000" step="500" /></label>
+          <div class="items-head">
+            <div>
+              <h3>数据库连接</h3>
+              <p class="cfg-note">可添加多个数据库，每个图标在「图标与查询」中选择使用哪一个。SQLite 以只读方式打开，不写入原文件。</p>
+            </div>
+            <button type="button" id="addDb" class="btn ghost small">+ 添加数据库</button>
           </div>
-          <p class="cfg-note">密码仅保存在本机配置中，不会上传到任何服务。</p>
+          <div id="dbContainer" class="db-container"></div>
         </div>
       </section>
 

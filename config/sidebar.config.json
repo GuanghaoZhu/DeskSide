@@ -1,14 +1,19 @@
 {
-  "version": 1,
-  "database": {
-    "host": "127.0.0.1",
-    "port": 3306,
-    "user": "root",
-    "password": "",
-    "database": "workbench",
-    "charset": "utf8mb4",
-    "connectTimeout": 10000
-  },
+  "version": 2,
+  "databases": [
+    {
+      "id": "main",
+      "name": "主库",
+      "type": "mysql",
+      "host": "127.0.0.1",
+      "port": 3306,
+      "user": "root",
+      "password": "",
+      "database": "workbench",
+      "charset": "utf8mb4",
+      "connectTimeout": 10000
+    }
+  ],
   "polling": {
     "intervalMs": 30000,
     "queryTimeoutMs": 10000
@@ -33,6 +38,7 @@
       "label": "待处理订单",
       "icon": "package",
       "color": "#7aa2ff",
+      "dbId": "main",
       "countSql": "SELECT COUNT(*) AS total FROM orders WHERE status = 'pending'",
       "sql": "SELECT id, title, CONCAT('https://example.com/orders/', id) AS url FROM orders WHERE status = 'pending' ORDER BY id DESC LIMIT 100",
       "urlTemplate": "https://example.com/orders/{id}",
@@ -49,6 +55,7 @@
       "label": "未读消息",
       "icon": "message-square",
       "color": "#7ee0c0",
+      "dbId": "main",
       "countSql": "SELECT COUNT(*) AS total FROM messages WHERE read_flag = 0",
       "sql": "SELECT id, content AS title, CONCAT('https://example.com/messages/', id) AS url FROM messages WHERE read_flag = 0 ORDER BY id DESC LIMIT 100",
       "urlTemplate": "",
@@ -64,6 +71,7 @@
       "label": "失败任务",
       "icon": "alert-triangle",
       "color": "#ffb86b",
+      "dbId": "main",
       "countSql": "SELECT COUNT(*) AS total FROM jobs WHERE status = 'failed'",
       "sql": "SELECT id, name AS title, url FROM jobs WHERE status = 'failed' ORDER BY id DESC LIMIT 100",
       "urlTemplate": "",

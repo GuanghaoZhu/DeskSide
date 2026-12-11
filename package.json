@@ -1,8 +1,8 @@
 {
   "name": "glass-query-sidebar",
   "productName": "玻璃查询侧边栏",
-  "version": "1.1.6",
-  "description": "半透明玻璃拟态桌面侧边栏，定时执行 MySQL 查询并用红色角标显示计数",
+  "version": "1.2.0",
+  "description": "半透明玻璃拟态桌面侧边栏，定时执行只读查询并用红色角标显示计数，支持多 MySQL / SQLite 数据库",
   "author": "WorkBuddy",
   "main": "src/main.js",
   "scripts": {
@@ -11,7 +11,9 @@
     "test:multiscreen": "node scripts/test_multiscreen.js",
     "pack": "electron-builder -c electron-builder.config.js --dir",
     "dist:win": "electron-builder -c electron-builder.config.js --win --x64",
-    "dist:mac": "electron-builder -c electron-builder.config.js --mac --arm64 --x64"
+    "dist:mac": "electron-builder -c electron-builder.config.js --mac --arm64 --x64",
+    "test:schema": "node scripts/test_config_schema.js",
+    "test:db": "node scripts/test_databases.js"
   },
   "dependencies": {
     "mysql2": "^3.26.1"

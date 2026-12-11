@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("sidebarAPI", {
   openConfig: () => ipcRenderer.send("config:open"),
   closeConfig: () => ipcRenderer.send("config:close"),
   testConnection: (db) => ipcRenderer.invoke("config:test", db),
+  pickSqliteFile: () => ipcRenderer.invoke("db:pickFile"),
   saveConfig: (cfg) => ipcRenderer.invoke("config:save", cfg),
   onConfigForm: (cb) => ipcRenderer.on("config:form", (_e, v) => cb(v)),
   getCounts: () => ipcRenderer.invoke("counts:get"),
