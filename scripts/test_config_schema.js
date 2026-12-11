@@ -22,7 +22,7 @@ const legacy = {
 
 check("v1 单库迁移为 databases[0]，保留全部连接字段", () => {
   const c = schema.normalizeConfig(legacy);
-  assert.strictEqual(c.version, 2);
+  assert.strictEqual(c.version, 3);
   assert.strictEqual(c.databases.length, 1);
   assert.deepStrictEqual(
     { id: c.databases[0].id, type: c.databases[0].type, host: c.databases[0].host, database: c.databases[0].database },
@@ -134,12 +134,70 @@ check("数据库名称重复被拒绝", () => {
   assert.ok(errs.some((e) => /名称重复/.test(e)), errs.join("；"));
 });
 
-check("editableConfig 输出版本 2 且不含内部 _index", () => {
+check("editableConfig 输出版本 3 且不含内部 _index", () => {
   const c = schema.normalizeConfig(legacy);
   const e = schema.editableConfig(c);
-  assert.strictEqual(e.version, 2);
+  assert.strictEqual(e.version, 3);
   assert.strictEqual(e.items[0]._index, undefined);
   assert.strictEqual(e.databases[0].host, "10.0.0.5");
+});
+
+check("v2 的 urlTemplate / urlField 迁移为单条 links，且不再输出旧字段", () => {
+  const c = schema.normalizeConfig({
+    version: 2,
+    databases: [{ id: "main", type: "mysql", host: "h", user: "u", database: "d" }],
+    items: [{ id: "a", sql: "SELECT 1 AS title", urlTemplate: "https://x/{id}", urlField: "url" }]
+  });
+  assert.deepStrictEqual(c.items[0].links, [{ label: "", template: "https://x/{id}", column: "url" }]);
+  assert.strictEqual(c.items[0].urlTemplate, undefined);
+});
+
+check("links 数组原样保留多个跳转，顺序不变", () => {
+  const c = schema.normalizeConfig({
+    version: 3,
+    databases: [{ id: "main", type: "mysql", host: "h", user: "u", database: "d" }],
+    items: [{
+      id: "a", sql: "SELECT 1 AS title",
+      links: [
+        { label: "工单", template: "https://crm/ticket/{id}?t={type}" },
+        { label: "客户", column: " customer_url " }
+      ]
+    }]
+  });
+  assert.deepStrictEqual(c.items[0].links, [
+    { label: "工单", template: "https://crm/ticket/{id}?t={type}", column: "" },
+    { label: "客户", template: "", column: "customer_url" }
+  ]);
+});
+
+check("links 只丢全空行，只填了名称的半成品保留以便校验报错", () => {
+  const c = schema.normalizeConfig({
+    version: 3,
+    databases: [{ id: "main", type: "mysql", host: "h", user: "u", database: "d" }],
+    items: [{ id: "a", sql: "SELECT 1 AS title", links: [{ label: "半成品" }, {}, { template: "https://x/{id}" }] }]
+  });
+  assert.strictEqual(c.items[0].links.length, 2);
+  assert.ok(schema.validateConfig(c).some((e) => /同时为空/.test(e)));
+});
+
+check("校验拦截：跳转的模板与列名同时为空", () => {
+  const c = schema.normalizeConfig({
+    version: 3,
+    databases: [{ id: "main", type: "mysql", host: "h", user: "u", database: "d" }],
+    items: [{ id: "a", sql: "SELECT 1 AS title", links: [{ label: "坏", template: "", column: "" }] }]
+  });
+  const errs = schema.validateConfig(c);
+  assert.ok(errs.some((e) => /同时为空/.test(e)), errs.join("；"));
+});
+
+check("校验拦截：模板既非 http(s) 也无占位符", () => {
+  const c = schema.normalizeConfig({
+    version: 3,
+    databases: [{ id: "main", type: "mysql", host: "h", user: "u", database: "d" }],
+    items: [{ id: "a", sql: "SELECT 1 AS title", links: [{ template: "crm/ticket/1" }] }]
+  });
+  const errs = schema.validateConfig(c);
+  assert.ok(errs.some((e) => /既不是 http\(s\) 地址/.test(e)), errs.join("；"));
 });
 
 check("空配置不崩溃，校验给出缺库提示", () => {

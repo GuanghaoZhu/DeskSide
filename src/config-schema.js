@@ -54,8 +54,29 @@ function normalizeDatabase(raw, index, usedIds) {
   };
 }
 
+// 每个图标可有多个跳转；每条跳转是「模板（可含多个 {列名} 变量）」或「整列 URL」二选一。
+// 旧配置的 urlTemplate / urlField 在 normalizeLinks 里迁移为单条跳转，保持向后兼容。
+function normalizeLinks(item) {
+  const it = item && typeof item === "object" ? item : {};
+  const source = Array.isArray(it.links) ? it.links : null;
+  const raw = source || (it.urlTemplate || it.urlField
+    ? [{ label: "", template: it.urlTemplate || "", column: it.urlField || "" }]
+    : []);
+  return raw
+    .filter((l) => l && typeof l === "object")
+    .map((l) => ({
+      label: text(l.label),
+      template: text(l.template),
+      column: text(l.column)
+    }))
+    // 只丢全空行；只有名称或只有模板的半成品一律保留，交给 validateConfig 报错，
+    // 避免用户填了一半保存后跳转被静默丢弃。
+    .filter((l) => l.label || l.template || l.column);
+}
+
 // v1: { database: {...}, items: [{...}] }
 // v2: { version: 2, databases: [{ id, name, type, ... }], items: [{ ..., dbId }] }
+// v3: 在 v2 基础上把 items[].urlTemplate / urlField 改为 items[].links 数组
 function normalizeConfig(raw) {
   const c = raw && typeof raw === "object" ? raw : {};
   let list = Array.isArray(c.databases) ? c.databases : null;
@@ -80,15 +101,14 @@ function normalizeConfig(raw) {
       dbId: dbIds.has(text(it.dbId)) ? text(it.dbId) : fallbackDb,
       countSql: it.countSql ? String(it.countSql) : "",
       sql: String(it.sql),
-      urlField: it.urlField ? String(it.urlField) : "",
-      urlTemplate: it.urlTemplate ? String(it.urlTemplate) : "",
+      links: normalizeLinks(it),
       titleField: String(it.titleField || "title"),
       detailFields: Array.isArray(it.detailFields) ? it.detailFields.map(String) : [],
       _index: i
     }));
 
   return {
-    version: 2,
+    version: 3,
     databases,
     polling: { ...POLL_DEFAULT, ...(c.polling || {}) },
     appearance: { ...SIDEBAR_DEFAULT, ...(c.appearance || {}) },
@@ -151,6 +171,15 @@ function validateConfig(cfg) {
       const bad = sqlStartKeywords(sql).filter((k) => !READ_ONLY_KEYWORDS.has(k));
       if (bad.length) errors.push(`${where}：${label}含非只读语句（${bad.join(", ")}）`);
     });
+    const links = Array.isArray(it.links) ? it.links : [];
+    links.forEach((l, li) => {
+      const lw = `${where}第 ${li + 1} 个跳转`;
+      if (!text(l && l.template) && !text(l && l.column)) errors.push(`${lw}：链接模板与链接列名不能同时为空`);
+      const tpl = text(l && l.template);
+      if (tpl && !/^https?:\/\//i.test(tpl) && !/\{[^{}]+\}/.test(tpl)) {
+        errors.push(`${lw}：模板既不是 http(s) 地址，也没有 {列名} 占位符`);
+      }
+    });
   });
   return errors;
 }
@@ -158,7 +187,7 @@ function validateConfig(cfg) {
 function editableConfig(config) {
   if (!config) return null;
   return {
-    version: 2,
+    version: 3,
     databases: config.databases.map((d) => ({ ...d })),
     polling: { ...config.polling },
     appearance: { ...config.appearance },
@@ -173,6 +202,7 @@ module.exports = {
   READ_ONLY_KEYWORDS,
   sqlStartKeywords,
   normalizeDatabase,
+  normalizeLinks,
   normalizeConfig,
   validateConfig,
   editableConfig

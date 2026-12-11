@@ -102,6 +102,15 @@ input[type="color"] { width: 40px !important; flex: 0 0 40px; padding: 2px !impo
 .item-actions { display: flex; gap: 6px; align-items: flex-end; padding-bottom: 1px; }
 .item-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .item-grid .wide { grid-column: 1 / -1; }
+.links-field { display: flex; flex-direction: column; gap: 8px; }
+.links-field > span { font-size: 11px; color: var(--muted); }
+.link-list { display: flex; flex-direction: column; gap: 6px; }
+.link-row {
+  display: grid; grid-template-columns: 128px minmax(0, 1fr) 120px 34px;
+  gap: 6px; align-items: center;
+}
+.link-row input { width: 100%; }
+.links-field .f-addLink { align-self: flex-start; }
 .item-card textarea { resize: vertical; min-height: 52px; font-family: Consolas, "Courier New", monospace; font-size: 11.5px; line-height: 1.45; }
 
 .btn {

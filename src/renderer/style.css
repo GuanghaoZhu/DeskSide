@@ -151,6 +151,18 @@ html, body {
 }
 .row-meta { font-size: 10.5px; color: var(--muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-arrow { flex: 0 0 auto; opacity: .6; }
+.row-off { cursor: default; }
+.row-off:hover { background: rgba(255,255,255,.09); transform: none; }
+.row-jumps { flex: 0 0 auto; display: flex; align-items: center; gap: 5px; max-width: 56%; flex-wrap: wrap; justify-content: flex-end; }
+.row-jump {
+  font: inherit; font-size: 10px; line-height: 1; padding: 4px 6px; border-radius: 7px;
+  border: 1px solid rgba(255,255,255,.22); background: rgba(255,255,255,.10);
+  color: var(--fg); cursor: pointer; white-space: nowrap; max-width: 96px;
+  overflow: hidden; text-overflow: ellipsis; transition: background 130ms, border-color 130ms;
+}
+.row-jump:hover { background: rgba(255,255,255,.24); border-color: rgba(255,255,255,.38); }
+.row-jump.is-off { opacity: .45; cursor: not-allowed; background: rgba(255,255,255,.04); border-style: dashed; }
+.row-jump.is-off:hover { background: rgba(255,255,255,.04); border-color: rgba(255,255,255,.22); }
 .empty { padding: 28px 8px; text-align: center; color: var(--muted); font-size: 12px; z-index: 2; }
 .error-box {
   margin-top: 8px; padding: 10px 12px; border-radius: 10px;

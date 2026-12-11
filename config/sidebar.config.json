@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "databases": [
     {
       "id": "main",
@@ -41,13 +41,23 @@
       "dbId": "main",
       "countSql": "SELECT COUNT(*) AS total FROM orders WHERE status = 'pending'",
       "sql": "SELECT id, title, CONCAT('https://example.com/orders/', id) AS url FROM orders WHERE status = 'pending' ORDER BY id DESC LIMIT 100",
-      "urlTemplate": "https://example.com/orders/{id}",
-      "urlField": "",
       "titleField": "title",
       "detailFields": [
         "id",
         "title",
         "created_at"
+      ],
+      "links": [
+        {
+          "label": "打开订单",
+          "template": "https://example.com/orders/{id}",
+          "column": ""
+        },
+        {
+          "label": "订单明细",
+          "template": "https://example.com/orders/{id}/items",
+          "column": ""
+        }
       ]
     },
     {
@@ -58,12 +68,17 @@
       "dbId": "main",
       "countSql": "SELECT COUNT(*) AS total FROM messages WHERE read_flag = 0",
       "sql": "SELECT id, content AS title, CONCAT('https://example.com/messages/', id) AS url FROM messages WHERE read_flag = 0 ORDER BY id DESC LIMIT 100",
-      "urlTemplate": "",
-      "urlField": "url",
       "titleField": "title",
       "detailFields": [
         "id",
         "title"
+      ],
+      "links": [
+        {
+          "label": "打开",
+          "template": "",
+          "column": "url"
+        }
       ]
     },
     {
@@ -74,13 +89,18 @@
       "dbId": "main",
       "countSql": "SELECT COUNT(*) AS total FROM jobs WHERE status = 'failed'",
       "sql": "SELECT id, name AS title, url FROM jobs WHERE status = 'failed' ORDER BY id DESC LIMIT 100",
-      "urlTemplate": "",
-      "urlField": "url",
       "titleField": "title",
       "detailFields": [
         "id",
         "title",
         "error_message"
+      ],
+      "links": [
+        {
+          "label": "打开",
+          "template": "",
+          "column": "url"
+        }
       ]
     }
   ]

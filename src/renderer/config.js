@@ -227,8 +227,11 @@
         dbId: card.querySelector(".f-dbId").value,
         countSql: card.querySelector(".f-countSql").value.trim(),
         sql: card.querySelector(".f-sql").value.trim(),
-        urlTemplate: card.querySelector(".f-urlTemplate").value.trim(),
-        urlField: card.querySelector(".f-urlField").value.trim(),
+        links: [...card.querySelectorAll(".link-row")].map((rowEl) => ({
+          label: rowEl.querySelector(".f-linkLabel").value.trim(),
+          template: rowEl.querySelector(".f-linkTemplate").value.trim(),
+          column: rowEl.querySelector(".f-linkColumn").value.trim()
+        })).filter((l) => l.label || l.template || l.column),
         titleField: card.querySelector(".f-titleField").value.trim() || "title",
         detailFields: card.querySelector(".f-detailFields").value
           .split(/[,，]/).map((s) => s.trim()).filter(Boolean)
@@ -241,6 +244,27 @@
     return iconNames.map((n) =>
       `<option value="${esc(n)}"${n === selected ? " selected" : ""}>${esc(n)}</option>`
     ).join("");
+  }
+
+  function makeLinkRow(link) {
+    const l = link && typeof link === "object" ? link : {};
+    const row = document.createElement("div");
+    row.className = "link-row";
+    row.innerHTML = `
+      <input class="f-linkLabel" type="text" value="${esc(l.label || "")}" placeholder="按钮名（如 打开工单）" />
+      <input class="f-linkTemplate" type="text" value="${esc(l.template || "")}" placeholder="链接模板 https://crm/ticket/{id}?type={type}" />
+      <input class="f-linkColumn" type="text" value="${esc(l.column || "")}" placeholder="或链接列名 url" />
+      <button type="button" class="btn danger small f-linkRemove" title="删除该跳转">删</button>`;
+    row.querySelector(".f-linkRemove").addEventListener("click", () => {
+      const list = row.parentElement;
+      row.remove();
+      if (list && !list.children.length) {
+        const blank = makeLinkRow({});
+        list.appendChild(blank);
+      }
+      setStatus("已删除一个跳转，保存后生效", null);
+    });
+    return row;
   }
 
   function makeItemCard(item) {
@@ -262,8 +286,11 @@
         <label class="field"><span>数据库</span><select class="f-dbId"></select></label>
         <label class="field wide"><span>计数 SQL（留空则用列表行数）</span><textarea class="f-countSql" rows="2" placeholder="SELECT COUNT(*) AS total FROM ...">${esc(item.countSql || "")}</textarea></label>
         <label class="field wide"><span>列表 SQL（只读）</span><textarea class="f-sql" rows="3" placeholder="SELECT id, title, url FROM ... LIMIT 100">${esc(item.sql || "")}</textarea></label>
-        <label class="field"><span>链接模板（支持 {列名}）</span><input class="f-urlTemplate" type="text" value="${esc(item.urlTemplate || "")}" placeholder="https://example.com/ticket/{id}" /></label>
-        <label class="field"><span>链接列名（模板为空时使用）</span><input class="f-urlField" type="text" value="${esc(item.urlField || "")}" placeholder="url" /></label>
+        <div class="field wide links-field">
+          <span>跳转链接（可加多个；模板支持任意多个 {列名} 变量，按结果列名填充）</span>
+          <div class="link-list"></div>
+          <button type="button" class="btn small f-addLink">添加跳转</button>
+        </div>
         <label class="field"><span>标题列名</span><input class="f-titleField" type="text" value="${esc(item.titleField || "title")}" placeholder="title" /></label>
         <label class="field"><span>详情列名（逗号分隔）</span><input class="f-detailFields" type="text" value="${esc((item.detailFields || []).join(", "))}" placeholder="id, created_at" /></label>
       </div>`;
@@ -277,6 +304,15 @@
     card.querySelector(".f-remove").addEventListener("click", () => {
       card.remove();
       setStatus("已删除一项，保存后生效", null);
+    });
+
+    const linkList = card.querySelector(".link-list");
+    const addLink = (link) => linkList.appendChild(makeLinkRow(link));
+    (Array.isArray(item.links) ? item.links : []).forEach(addLink);
+    if (!linkList.children.length) addLink({});
+    card.querySelector(".f-addLink").addEventListener("click", () => {
+      addLink({});
+      setStatus("已添加一个跳转，填好模板或列名后保存", null);
     });
     return card;
   }

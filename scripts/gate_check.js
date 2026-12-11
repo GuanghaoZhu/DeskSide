@@ -116,8 +116,16 @@ function main() {
     }
     if (!it.label) warn(`${where} 未设置 label，悬停提示会显示 id`);
     if (it.icon && !iconNames.has(String(it.icon))) fail(`${where}.icon "${it.icon}" 不在内置图标表中`);
-    if (it.urlTemplate && !/\{[^{}]+\}/.test(it.urlTemplate)) warn(`${where}.urlTemplate 没有 {字段} 占位符，每行会打开同一个链接`);
-    if (!it.urlTemplate && !it.urlField) warn(`${where} 未配置 urlTemplate/urlField，列表项将不可跳转`);
+    const links = Array.isArray(it.links) ? it.links : [];
+    if (!links.length) warn(`${where} 未配置跳转链接，列表项将不可跳转`);
+    links.forEach((l, li) => {
+      const tpl = String((l && l.template) || "").trim();
+      const col = String((l && l.column) || "").trim();
+      if (!tpl && !col) fail(`${where}.links[${li}] 模板与列名同时为空`);
+      if (tpl && !/\{[^{}]+\}/.test(tpl)) warn(`${where}.links[${li}] 模板没有 {列名} 占位符，每行会打开同一个链接`);
+      if (tpl && !/^https?:\/\//i.test(tpl)) warn(`${where}.links[${li}] 模板不以 http(s):// 开头`);
+    });
+    if (links.length > 1) ok(`${where} 配置了 ${links.length} 个跳转`);
   });
 
   // 拖动链路静态检查：必须用主进程全局光标轮询，不能依赖 focusable:false 下的 mousemove
@@ -145,6 +153,27 @@ function main() {
     }
   } catch (e) {
     fail(`拖动链路静态检查失败：${e.message}`);
+  }
+
+  // 多跳转检查：面板必须走统一的链接解析模块，且解析逻辑不在渲染层重复实现
+  try {
+    const panelSrc = fs.readFileSync(path.join(ROOT, "src", "renderer", "panel.js"), "utf8");
+    const panelHtml = fs.readFileSync(path.join(ROOT, "src", "renderer", "panel.html"), "utf8");
+    const resolver = fs.readFileSync(path.join(ROOT, "src", "url-resolve.js"), "utf8");
+    const loads = /url-resolve\.js/.test(panelHtml);
+    const uses = /resolveRow\(/.test(panelSrc) && /row-jump/.test(panelSrc);
+    const multiVar = /PLACEHOLDER/.test(resolver) && /encodeURIComponent/.test(resolver);
+    if (loads && uses && multiVar) {
+      ok("多跳转：面板按行解析多个链接，模板变量统一编码");
+    } else {
+      const missing = [];
+      if (!loads) missing.push("panel.html 未引入 url-resolve.js");
+      if (!uses) missing.push("panel.js 未使用 resolveRow / 未渲染跳转按钮");
+      if (!multiVar) missing.push("解析模块缺少多变量或编码处理");
+      fail(`多跳转链路不完整：${missing.join("、")}`);
+    }
+  } catch (e) {
+    fail(`多跳转静态检查失败：${e.message}`);
   }
 
   // 多屏定位检查：面板与布局必须跟随侧边栏所在屏，不能固定用主屏
@@ -275,7 +304,8 @@ function main() {
     const { execFileSync } = require("child_process");
     const suites = [
       ["scripts/test_config_schema.js", "配置 schema 单测"],
-      ["scripts/test_databases.js", "连接层单测"]
+      ["scripts/test_databases.js", "连接层单测"],
+      ["scripts/test_url_resolve.js", "链接解析单测"]
     ];
     suites.forEach(([rel, label]) => {
       try {
